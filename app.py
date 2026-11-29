@@ -1,41 +1,83 @@
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from strategy import load_prices, backtest, metrics
 
-st.set_page_config(page_title="Portfolio Backtest", layout="wide")
-st.title("Backtest do portfolio vs benchmark")
+import strategy as S
 
-# ---- Sidebar: pressupostos que o utilizador pode alterar ----
+st.set_page_config(page_title="Global Equity Portfolio - Backtest", layout="wide")
+st.title("Global Equity Portfolio: backtest vs. benchmarks")
+st.caption("Change the weights, the rebalancing rule or the costs and see how the historical "
+           "performance would have been. Same calculations as the notebook.")
+
+@st.cache_data(show_spinner="Downloading data (Yahoo Finance + FRED)...")
+def get_data():
+    return S.load_data()
+
+log_returns, rf = get_data()
+
 sb = st.sidebar
-tickers = [t.strip().upper() for t in sb.text_input("Ativos (ETFs)", "SPY,EFA,EEM,AGG,GLD").split(",")]
-bench_t = sb.text_input("Benchmark", "SPY").strip().upper()
-start = sb.date_input("Início", pd.Timestamp("2010-01-01"))
-end = sb.date_input("Fim", pd.Timestamp("2025-12-31"))
-rule = sb.selectbox("Regra de alocação", ["Inverse volatility", "Equal weight"])
-lookback = sb.slider("Janela de volatilidade (dias)", 20, 252, 60)
-freq = sb.selectbox("Rebalanceamento", ["M", "Q", "Y"], format_func=lambda x: {"M": "Mensal", "Q": "Trimestral", "Y": "Anual"}[x])
-tc = sb.slider("Custos de transação (bps por unidade de turnover)", 0, 100, 10)
-rf = sb.number_input("Taxa sem risco anual (%)", 0.0, 10.0, 0.0) / 100
+sb.header("Assumptions")
 
-@st.cache_data(show_spinner="A descarregar dados...")
-def get(tks, s, e):
-    return load_prices(tks, s, e)
+sb.subheader("Portfolio weights (%)")
+for t, w in S.TARGET_WEIGHTS.items():
+    st.session_state.setdefault(f"w_{t}", int(round(100 * w)))
 
-px = get(tuple(dict.fromkeys(tickers + [bench_t])), str(start), str(end))
-rets = px.pct_change().dropna()
-port = backtest(rets[tickers], rule, lookback, freq, tc)
-bench = rets[bench_t].loc[port.index]          # mesma janela para os dois
 
-# ---- Gráfico: ambos começam em 1 ----
+def reset_weights():                                  
+    for t, w in S.TARGET_WEIGHTS.items():
+        st.session_state[f"w_{t}"] = int(round(100 * w))
+
+
+raw_w = {t: sb.slider(t, 0, 100, key=f"w_{t}") for t in S.PORTFOLIO_TICKERS}
+sb.button("Reset to the group's weights", on_click=reset_weights)
+
+total = sum(raw_w.values())
+if total == 0:
+    st.error("At least one weight must be above 0.")
+    st.stop()
+weights = {t: v / total for t, v in raw_w.items()}     # weights are rescaled to add up to 100%
+sb.caption(f"Sum of the sliders: {total}%. " + ("" if total == 100 else "Weights are rescaled to 100%: "
+           + ", ".join(f"{t} {100 * w:.1f}%" for t, w in weights.items())))
+
+sb.subheader("Implementation")
+rebalancing = sb.selectbox("Rebalancing", ["annual", "quarterly", "monthly", "never"], index=0)
+cost = sb.slider("Transaction cost (% of value traded)", 0.0, 1.0, 0.10, 0.05) / 100
+
+bt_user, _ = S.backtest(log_returns, weights, rebalancing, cost)
+bt_group, _ = S.backtest(log_returns, S.TARGET_WEIGHTS, rebalancing, cost)
+series = {
+    "Your portfolio": bt_user["net"],
+    "Group's portfolio (original weights)": bt_group["net"],
+    "SPY (S&P 500)": log_returns["SPY"],
+    "ACWI (MSCI All Country World)": log_returns["ACWI"],
+}
+
+style = {"Your portfolio": dict(width=3), "Group's portfolio (original weights)": dict(width=2, dash="dash"),
+         "SPY (S&P 500)": dict(width=1.5), "ACWI (MSCI All Country World)": dict(width=1.5)}
 fig = go.Figure()
-for s, name in [(port, "Portfolio"), (bench, f"Benchmark ({bench_t})")]:
-    fig.add_scatter(x=s.index, y=(1 + s).cumprod(), name=name)
-fig.update_layout(title="Performance cumulativa (início = 1)", yaxis_title="Valor", hovermode="x unified")
-st.plotly_chart(fig, use_container_width=True)
+for name, r in series.items():
+    g = S.growth_of_1(r)
+    fig.add_trace(go.Scatter(x=g.index, y=g.values, name=name, line=style[name]))
+fig.update_layout(title=f"Growth of $1 ({log_returns.index[0]:%b %Y} - {log_returns.index[-1]:%b %Y})",
+                  yaxis_title="Value of $1 invested", hovermode="x unified", height=480,
+                  legend=dict(orientation="h", y=-0.15))
+st.plotly_chart(fig)
 
-# ---- Tabela de métricas ----
-m = pd.DataFrame({"Portfolio": metrics(port, bench, rf), "Benchmark": metrics(bench, bench, rf)})
-st.dataframe(m.style.format("{:.3f}"), use_container_width=True)
-st.caption("Retornos diários; anualização ×252 (média) e ×√252 (vol); beta não anualizado; "
-           "pesos decididos em t com dados até t e aplicados em t+1.")
+st.subheader("Table 1 - Performance")
+t1 = pd.DataFrame({name: S.standalone_stats(r, rf) for name, r in series.items()})
+st.dataframe(S.pretty(t1))
+
+st.subheader("Table 2 - Performance relative to the benchmarks")
+t2 = pd.DataFrame({
+    "Your portfolio vs SPY": S.relative_stats(series["Your portfolio"], series["SPY (S&P 500)"], rf),
+    "Your portfolio vs ACWI": S.relative_stats(series["Your portfolio"], series["ACWI (MSCI All Country World)"], rf),
+    "Group's portfolio vs SPY": S.relative_stats(series["Group's portfolio (original weights)"], series["SPY (S&P 500)"], rf),
+    "Group's portfolio vs ACWI": S.relative_stats(series["Group's portfolio (original weights)"], series["ACWI (MSCI All Country World)"], rf),
+})
+st.dataframe(S.pretty(t2))
+
+st.caption("Monthly log returns; means annualized x12, volatilities x sqrt(12); beta is not annualized; "
+           "risk-free rate = 3-month T-bill (FRED TB3MS); portfolios are net of transaction costs. "
+           "Weights are fixed ex-ante and drift between rebalancing dates, so there is no look-ahead bias. "
+           "Past performance does not guarantee future results.")
