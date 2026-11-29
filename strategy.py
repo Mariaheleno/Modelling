@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 
-#Parameters
+#Parameters  
 START_DATE = "2008-03-01"
 END_DATE = "2026-11-01"          # exclusive -> last month = October 2026
 TARGET_WEIGHTS = {"VTI": 0.35, "QQQ": 0.20, "VGK": 0.20, "VPL": 0.15, "VWO": 0.10}
