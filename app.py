@@ -10,9 +10,11 @@ st.title("Global Equity Portfolio: backtest vs. benchmarks")
 st.caption("Change the weights, the rebalancing rule or the costs and see how the historical "
            "performance would have been. Same calculations as the notebook.")
 
+
 @st.cache_data(show_spinner="Downloading data (Yahoo Finance + FRED)...")
 def get_data():
     return S.load_data()
+
 
 log_returns, rf = get_data()
 
@@ -24,7 +26,7 @@ for t, w in S.TARGET_WEIGHTS.items():
     st.session_state.setdefault(f"w_{t}", int(round(100 * w)))
 
 
-def reset_weights():                                  
+def reset_weights():                                   
     for t, w in S.TARGET_WEIGHTS.items():
         st.session_state[f"w_{t}"] = int(round(100 * w))
 
@@ -41,11 +43,10 @@ sb.caption(f"Sum of the sliders: {total}%. " + ("" if total == 100 else "Weights
            + ", ".join(f"{t} {100 * w:.1f}%" for t, w in weights.items())))
 
 sb.subheader("Implementation")
-rebalancing = sb.selectbox("Rebalancing", ["annual", "quarterly", "monthly", "never"], index=0)
-cost = sb.slider("Transaction cost (% of value traded)", 0.0, 1.0, 0.10, 0.05) / 100
-
+rebalancing = sb.selectbox("Rebalancing", ["annual", "quarterly", "monthly", "never"], index=0) 
+cost = sb.slider("Transaction cost (% of value traded)", 0.0, 1.0, 0.10, 0.05) / 100 
 bt_user, _ = S.backtest(log_returns, weights, rebalancing, cost)
-bt_group, _ = S.backtest(log_returns, S.TARGET_WEIGHTS, rebalancing, cost)
+bt_group, _ = S.backtest(log_returns, S.TARGET_WEIGHTS, S.REBALANCING, S.TRANSACTION_COST) 
 series = {
     "Your portfolio": bt_user["net"],
     "Group's portfolio (original weights)": bt_group["net"],
@@ -63,6 +64,9 @@ fig.update_layout(title=f"Growth of $1 ({log_returns.index[0]:%b %Y} - {log_retu
                   yaxis_title="Value of $1 invested", hovermode="x unified", height=480,
                   legend=dict(orientation="h", y=-0.15))
 st.plotly_chart(fig)
+st.caption(f"The group's portfolio is fixed (original weights, {S.REBALANCING} rebalancing, "
+           f"{S.TRANSACTION_COST:.2%} cost) and does not change with the sidebar. "
+           "Weights, rebalancing and cost only change *your* portfolio.")
 
 st.subheader("Table 1 - Performance")
 t1 = pd.DataFrame({name: S.standalone_stats(r, rf) for name, r in series.items()})
