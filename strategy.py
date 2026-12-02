@@ -1,14 +1,14 @@
-"""If you change a function in the notebook, change it here too."""
 import numpy as np
 import pandas as pd
 
-#Parameters  
 START_DATE = "2008-03-01"
 END_DATE = "2026-11-01"          # exclusive -> last month = October 2026
 TARGET_WEIGHTS = {"VTI": 0.35, "QQQ": 0.20, "VGK": 0.20, "VPL": 0.15, "VWO": 0.10}
 BENCHMARKS = ["SPY", "ACWI"]
 PORTFOLIO_TICKERS = list(TARGET_WEIGHTS)
 ALL_TICKERS = PORTFOLIO_TICKERS + BENCHMARKS
+REBALANCING = "annual"           # group's base case (notebook): fixed reference in the app
+TRANSACTION_COST = 0.001         # 0.10% of the value traded
 PERIODS_PER_YEAR = 12
 FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=TB3MS"
 
